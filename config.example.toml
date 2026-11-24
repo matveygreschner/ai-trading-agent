@@ -1,0 +1,156 @@
+# Trading agent configuration. Re-read on every start.
+
+[agent]
+# dry_run = Claude reads your real account through Robinhood's MCP server and decides, but every
+#           order call is intercepted and logged instead of sent. Default. Start here.
+# live    = order calls that pass the limits below are sent to Robinhood. Also requires running
+#           with `--live` and LIVE_TRADING_CONFIRMED=yes in .env.
+mode = "dry_run"
+# claude = Claude decides each cycle (needs a paid Anthropic API key)
+# rules  = the fixed rules in [rules] below decide (free: no AI calls)
+strategy = "claude"
+interval_minutes = 30   # trading cycles (research + decision) while the market is open
+fast_interval_minutes = 15   # used for the next check only when research flags FAST_CHECK or FOCUS_SETUP
+max_decisions_per_day = 6   # cap on the expensive decision model per day (urgent exits still run)
+focus_symbol = ""   # optional: one stock the agent studies every cycle, e.g. "SPY"; leave empty to turn off
+focus_extra_decisions_per_day = 3   # extra decisions allowed past the cap when research flags FOCUS_SETUP: yes
+market_hours_only = true     # trade only 9:30-16:00 ET on weekdays
+off_hours_research = true    # while the market is closed, keep running research-only cycles
+off_hours_interval_minutes = 120   # research cycle spacing when closed (one always lands at the open)
+notebook_max_chars = 15000   # size cap for the agent's long-term notebook (state/notebook.md)
+# Each cycle: a cheap model researches and writes a briefing; while the market is open, the
+# strongest model reads it and makes the trading decisions.
+research_model = "claude-haiku-5-5"
+research_effort = "medium"        # low | medium | high | xhigh | max
+decision_model = "claude-fable-5-2"   # most capable; ~80x Haiku per token. Cheaper: "claude-opus-5-5"
+decision_effort = "high"
+max_tool_calls_decision = 15
+max_tool_calls_per_cycle = 40
+web_search_per_cycle = 10     # web searches Claude may run each cycle for news/strategy research (0 = off; about $0.01 each)
+journal_entries_in_prompt = 5  # Claude sees its last few cycle summaries for continuity
+
+# Your instructions to Claude: goals, style, what to avoid. This is the "strategy".
+mandate = """
+Grow this small account with careful, evidence-based trades. Write the real goals for your own
+account here. The agent reads this text at the start of every cycle.
+- Up to about 40% of the account in one position. Keep at least 5% in cash.
+- Stick to liquid US stocks and ETFs, no penny stocks under $5, no leveraged or inverse ETFs, plus
+  the allowed crypto pairs.
+- Every trade needs a clear, specific reason, an entry plan and a stop written in the notebook first.
+- Cut positions whose reason has broken. Let winners run.
+- Only act on PUBLIC information. Never act on rumors of non-public insider information.
+Write each summary in plain English with no jargon.
+"""
+
+# Research routine Claude runs every cycle, alongside its own research.
+[research]
+# Politicians to follow through their public STOCK Act trade disclosures (via get_politician_trades).
+# List any members of Congress whose public disclosures you want the agent to check.
+politicians = []
+# Check company-insider purchases (SEC Form 4 filings) for stocks you hold or are about to buy.
+insider_filings = true
+
+[mcp]
+server_url = "https://agent.robinhood.com/mcp/trading"
+callback_port = 3030
+
+# Exactly which Robinhood tools Claude gets. With only_listed_tools = true, every tool not named
+# here is hidden. Still hidden: bank accounts and transactions, credit card, option exercise,
+# margin/option-level upgrades, trade-approval declines, and Legend chart editing.
+# Run `python agent.py --list-tools` to see the full catalog.
+only_listed_tools = true
+read_tools = [
+  # Account
+  "get_accounts", "get_portfolio", "get_realized_pnl", "get_pnl_trade_history", "get_equity_tax_lots",
+  "get_trade_approval_setting", "get_trade_approvals",
+  # Positions and orders
+  "get_equity_positions", "get_crypto_positions", "get_option_positions",
+  "get_equity_orders", "get_crypto_orders", "get_option_orders", "get_advanced_orders",
+  # Stock and crypto market data
+  "search", "get_equity_quotes", "get_crypto_quotes", "get_currency_pairs", "get_equity_price_book",
+  "get_equity_historicals", "get_equity_technical_indicators", "get_equity_tradability",
+  "get_indexes", "get_index_quotes", "get_index_historicals",
+  # Options market data
+  "get_option_chains", "get_option_instruments", "get_option_quotes", "get_option_historicals",
+  # Research
+  "get_equity_fundamentals", "get_equity_analyst_ratings", "get_earnings_results",
+  "get_earnings_calendar", "get_financials", "get_politician_trades",
+  "get_sec_filing_index", "get_sec_filing", "get_sec_filing_facts",
+  # Scanners, alerts and watchlists (reading)
+  "get_scans", "run_scan", "preview_scan", "get_scanner_filter_specs", "get_scanner_datapoints",
+  "get_alerts", "get_alert_log", "get_watchlists", "get_watchlist_items", "get_option_watchlist",
+  "get_popular_watchlists",
+  # Simulations: they validate an order and return the estimated cost, but never place it.
+  "review_equity_order", "preview_crypto_order", "review_option_order", "review_advanced_order",
+]
+# Real-money trades. Every call is checked against [risk]; in dry_run none are sent.
+order_tools = [
+  "place_equity_order", "place_crypto_order", "place_option_order", "place_advanced_order",
+  "cancel_equity_order", "cancel_crypto_order", "cancel_option_order", "cancel_advanced_order",
+]
+# Account changes that move no money. Counted per day; in dry_run none are sent.
+action_tools = [
+  "create_alert", "update_alert", "delete_alert", "mark_alerts_read",
+  "create_watchlist", "update_watchlist", "add_to_watchlist", "remove_from_watchlist",
+  "add_option_to_watchlist", "remove_option_from_watchlist",
+  "create_scan", "update_scan_filters", "update_scan_config",
+]
+blocked_tools = []
+
+# Argument names the gate reads from order calls (matches Robinhood's order tool schemas).
+[mcp.arg_keys]
+symbol = ["symbol"]
+amount_usd = ["dollar_amount"]
+quantity = ["quantity"]
+price = ["limit_price"]
+order_type = ["type"]
+
+[symbols]
+allowed = ["BTC-USD", "ETH-USD", "SOL-USD"]   # crypto pairs Claude may trade
+allow_any_stock = true   # true = any US stock or ETF; false = only symbols listed above
+protected = []   # symbols the agent may never buy, sell or trade options on
+
+# Hard limits enforced in code. Claude cannot override these.
+[risk]
+max_order_usd = 50.0
+max_orders_per_day = 10
+max_daily_notional_usd = 100.0   # total dollar value of all orders per day
+allowed_order_types = ["market", "limit"]   # stop orders are rejected: their size can't be checked up front
+allow_options = false            # options orders: limit only, sized as contracts x price x 100
+allow_option_selling = false     # false = no selling to open (covered calls, cash-secured puts, credit spreads); debit spreads are fine
+max_account_actions_per_day = 20 # alerts, watchlists and scans
+# Per-symbol exceptions (plain stock orders only). Each listed symbol gets its own per-order cap
+# (buys and sells) and its own daily buy allowance, kept apart from max_daily_notional_usd.
+# Useful for a stock with no fractional shares that costs more than max_order_usd. Example:
+# [risk.symbol_limits]
+# XYZ = { max_order_usd = 115.0, max_daily_usd = 115.0 }
+[risk.symbol_limits]
+
+# ---- Rules (used when strategy = "rules") --------------------------------------------------
+# Each rule fires at most once per day. Every symbol must also be in [symbols] allowed, and every
+# order must fit the [risk] limits. Stock orders only go out 9:30-16:00 ET on weekdays; crypto anytime.
+
+# Auto-invest: buy a fixed amount on chosen days. days: "mon".."sun", or "daily".
+[[rules.auto_invest]]
+symbol = "SPY"
+amount_usd = 10.0
+days = ["mon"]
+
+# Copy the block above for more, e.g.:
+# [[rules.auto_invest]]
+# symbol = "BTC-USD"
+# amount_usd = 5.0
+# days = ["daily"]
+
+# Buy the dip: buy when the price is drop_pct below the previous close. Remove the # to turn on.
+# [[rules.buy_the_dip]]
+# symbol = "BTC-USD"
+# drop_pct = 5.0
+# amount_usd = 10.0
+
+# Rebalance: keep each symbol at a target % of the account's total value (the rest stays cash).
+# Trades when a holding is off by more than drift_pct. Set enabled = true to turn on.
+[rules.rebalance]
+enabled = false
+drift_pct = 5.0
+targets = { "SPY" = 60.0, "BTC-USD" = 20.0 }

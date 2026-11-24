@@ -1,0 +1,18 @@
+REAL-MONEY SWITCH FOR YOUR ROBINHOOD AGENT
+
+While the line at the bottom says "no", the agent only practices.
+It researches and decides, but never sends a real order.
+
+To let it trade real money in your MCP account:
+  1. Change "no" at the bottom to "yes".
+  2. Save this file (Cmd+S).
+The agent picks up the change at the start of its next cycle.
+No restart is needed.
+
+To stop real trading, change it back to "no" and save.
+To block all orders immediately, create a file named STOP in this folder.
+
+Limits that still apply when live: at most $50 per order,
+$100 traded per day, and 10 orders per day.
+
+GO_LIVE: no
